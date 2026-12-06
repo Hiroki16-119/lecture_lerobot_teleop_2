@@ -167,6 +167,80 @@ pixi run -e smolvla train --repo-id food-to-board \
 pixi run train --repo-id food-to-board --policy act --steps 20000
 ```
 
+## 6-b. データを足したあとに学習し直す
+
+追加のデータを録ったあと、どう学習するかは**どこに録ったか**で変わります。
+
+### 同じ `--repo-id` に `--resume` で追記した場合
+
+データセットは1つのままなので、**ジョブ名を変えてもう一度学習するだけ**です。
+
+```bash
+pixi run -e smolvla train --repo-id food-to-board \
+  --pretrained lerobot/smolvla_base \
+  --steps 20000 --batch-size 8 \
+  --job-name smolvla_food_v2        # ← 出力先が既存だと FileExistsError になるので変える
+```
+
+### 別の `--repo-id` に録った場合（例: `food-to-board-2`）
+
+**`lerobot-train` は1つのデータセットしか受け取りません。** リストを渡すと
+`NotImplementedError: LeRobotMultiDataset is not currently implemented` で止まります。
+方法は2つです。
+
+#### 方法A: 統合してから学習する（同じタスクを増やしたなら、こちら）
+
+```bash
+pixi run merge --repo-ids food-to-board,food-to-board-2 --into food-merged
+pixi run viz --repo-id food-merged --episode 0        # 中身を確認
+
+pixi run -e smolvla train --repo-id food-merged \
+  --pretrained lerobot/smolvla_base \
+  --steps 30000 --batch-size 8 \
+  --job-name smolvla_food_merged
+```
+
+統合には条件があります。**`fps` / `robot_type` / 特徴量（カメラ構成）が一致していること。**
+一致しないと `Same fps is expected` のようなエラーで弾かれます。
+**タスク文は違っていて構いません** — 統合後も各エピソードが自分の指示文を保持します。
+
+#### 方法B: 前のチェックポイントから、新しいデータだけで続ける
+
+```bash
+pixi run -e smolvla train --repo-id food-to-board-2 \
+  --pretrained outputs/train/smolvla_base_food-to-board/checkpoints/last \
+  --steps 10000 --batch-size 8 \
+  --job-name smolvla_food_v2
+```
+
+統合の手間が無く、ステップ数も少なくて済みます。ただし**この学習中、モデルは
+`food-to-board-2` しか見ません。** データが少ないと、最初のデータセットで覚えたことを
+忘れていきます（破滅的忘却）。
+
+### どちらを選ぶか
+
+| `food-to-board-2` の中身 | 推奨 |
+|---|---|
+| **同じタスクのデータを増やしただけ** | **方法A（統合）。** Bだと1本目のデータが無駄になります |
+| 条件を変えた別の状況（照明・配置など）で、両方できてほしい | **方法A（統合）** |
+| 条件を変えて、**新しい条件だけ**できればいい | 方法B、または `food-to-board-2` だけでゼロから学習 |
+| 1本目が失敗作（途中で中断した等） | `food-to-board-2` だけで学習。統合しない |
+
+迷ったら**方法A**です。全データが毎バッチに混ざるので挙動が読みやすく、忘却も起きません。
+
+### 前のモデルは消さないでください
+
+`--job-name` を分けておけば、実機で新旧を比較できます。
+
+```bash
+pixi run -e smolvla eval --policy outputs/train/smolvla_base_food-to-board/checkpoints/last \
+  --task "..." --repo-id rollout_v1 --episodes 10 --max-rel 5
+pixi run -e smolvla eval --policy outputs/train/smolvla_food_merged/checkpoints/last \
+  --task "..." --repo-id rollout_v2 --episodes 10 --max-rel 5
+```
+
+「データを何本に増やしたら成功率がどれだけ上がったか」がそのまま実験結果になります。
+
 ## 7. 実機で動かす
 
 ```bash

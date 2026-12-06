@@ -779,6 +779,54 @@ def drop(
     _run(cmd + list(ctx.args))
 
 
+@app.command(context_settings=PASSTHROUGH)
+def merge(
+    ctx: typer.Context,
+    repo_ids: str = typer.Option(..., "--repo-ids", help="Comma-separated datasets to merge, e.g. food-to-board,food-to-board-2"),
+    into: str = typer.Option(..., "--into", help="Name of the merged dataset ('name' → prefixed with your HF user)."),
+) -> None:
+    """Merge several recorded datasets into one (lerobot-edit-dataset).
+
+    `lerobot-train` takes a single dataset — passing a list raises
+    "LeRobotMultiDataset is not currently implemented" — so datasets recorded under separate
+    ids have to be merged before training on all of them.
+
+    The sources must agree on fps, robot_type and features (i.e. the same cameras). The task
+    strings may differ: the merged dataset keeps a unified task table and each episode keeps
+    pointing at its own instruction.
+    """
+    sources = [r.strip() for r in repo_ids.split(",") if r.strip()]
+    if len(sources) < 2:
+        raise typer.BadParameter(f"--repo-ids needs at least two datasets, got {sources}")
+    resolved = [_resolve_repo(r) for r in sources]
+    if len(set(resolved)) != len(resolved):
+        raise typer.BadParameter(f"--repo-ids contains the same dataset twice: {resolved}")
+
+    # Pass the local roots so a dataset that only exists on disk is never looked up on the Hub.
+    roots = []
+    for repo in resolved:
+        root = _dataset_root(repo)
+        if not root.exists():
+            raise typer.BadParameter(f"No local dataset at {root}. Check --repo-ids.")
+        roots.append(str(root))
+
+    target = _resolve_repo(into, for_creation=True)
+    target_root = _dataset_root(target)
+    if target_root.exists():
+        raise typer.BadParameter(
+            f"{target_root} already exists. Pick another --into, or remove it first."
+        )
+
+    cmd = [
+        "lerobot-edit-dataset",
+        "--operation.type=merge",
+        "--operation.repo_ids=[" + ", ".join(f"'{r}'" for r in resolved) + "]",
+        "--operation.roots=[" + ", ".join(f"'{r}'" for r in roots) + "]",
+        f"--new_repo_id={target}",
+    ]
+    _run(cmd + list(ctx.args))
+
+
 @app.command("policy-test")
 def policy_test(
     policy: str = typer.Option(..., "--policy", help="Trained policy: a checkpoint dir or a Hub repo id."),

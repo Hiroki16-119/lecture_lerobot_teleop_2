@@ -167,6 +167,80 @@ For a baseline, ACT trains on the same dataset — useful for measuring what the
 pixi run train --repo-id food-to-board --policy act --steps 20000
 ```
 
+## 6-b. Training again after adding data
+
+What to run depends on **where the new data went**.
+
+### Appended to the same `--repo-id` with `--resume`
+
+Still one dataset, so just train again under a different job name.
+
+```bash
+pixi run -e smolvla train --repo-id food-to-board \
+  --pretrained lerobot/smolvla_base \
+  --steps 20000 --batch-size 8 \
+  --job-name smolvla_food_v2        # an existing output dir raises FileExistsError
+```
+
+### Recorded under a different `--repo-id` (e.g. `food-to-board-2`)
+
+**`lerobot-train` takes a single dataset.** Passing a list stops with
+`NotImplementedError: LeRobotMultiDataset is not currently implemented`. Two options:
+
+#### Option A: merge first (the right one when it is more of the same task)
+
+```bash
+pixi run merge --repo-ids food-to-board,food-to-board-2 --into food-merged
+pixi run viz --repo-id food-merged --episode 0        # check the result
+
+pixi run -e smolvla train --repo-id food-merged \
+  --pretrained lerobot/smolvla_base \
+  --steps 30000 --batch-size 8 \
+  --job-name smolvla_food_merged
+```
+
+Merging requires the sources to agree on **fps, robot_type and features (the same cameras)**;
+otherwise it stops with something like `Same fps is expected`. **Task strings may differ** —
+the merged dataset keeps a unified task table and every episode keeps its own instruction.
+
+#### Option B: continue from the previous checkpoint on the new data only
+
+```bash
+pixi run -e smolvla train --repo-id food-to-board-2 \
+  --pretrained outputs/train/smolvla_base_food-to-board/checkpoints/last \
+  --steps 10000 --batch-size 8 \
+  --job-name smolvla_food_v2
+```
+
+No merge step and fewer steps. But **during this run the model only ever sees
+`food-to-board-2`**, so with a small dataset it drifts away from what the first one taught
+(catastrophic forgetting).
+
+### Which to pick
+
+| What `food-to-board-2` is | Use |
+|---|---|
+| **More demonstrations of the same task** | **Option A.** B wastes the first dataset |
+| A different condition (lighting, layout) you want to handle *as well* | **Option A** |
+| A different condition, and only the new one matters | Option B, or train from scratch on `food-to-board-2` |
+| The first dataset was a bad take (aborted session) | Train on `food-to-board-2` alone; do not merge |
+
+When in doubt, Option A: every batch mixes all the data, so nothing is forgotten and the
+behaviour is easier to reason about.
+
+### Keep the old model
+
+With separate `--job-name`s you can compare them on the arm.
+
+```bash
+pixi run -e smolvla eval --policy outputs/train/smolvla_base_food-to-board/checkpoints/last \
+  --task "..." --repo-id rollout_v1 --episodes 10 --max-rel 5
+pixi run -e smolvla eval --policy outputs/train/smolvla_food_merged/checkpoints/last \
+  --task "..." --repo-id rollout_v2 --episodes 10 --max-rel 5
+```
+
+"How much did the success rate move when the dataset grew" is the experiment.
+
 ## 7. Run it on the arm
 
 ```bash

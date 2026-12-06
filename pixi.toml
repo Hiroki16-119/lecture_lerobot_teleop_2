@@ -73,6 +73,8 @@ record = "python scripts/so101.py record"            # usage: pixi run record --
 replay = "python scripts/so101.py replay"            # usage: pixi run replay --repo-id name --episode 0
 viz = "python scripts/so101.py viz"                  # usage: pixi run viz --repo-id name --episode 0
 drop = "python scripts/so101.py drop"                # usage: pixi run drop --repo-id name --episodes 0,2
+# lerobot-train takes one dataset, so merge separate recordings before training on them all.
+merge = "python scripts/so101.py merge"              # usage: pixi run merge --repo-ids a,b --into merged
 upload = "python scripts/so101.py upload"            # usage: pixi run upload --repo-id name  (existing local dataset)
 dashboard = "python scripts/monitor.py"
 # --pretrained fine-tunes an existing checkpoint; --policy trains from scratch. SmolVLA has no
