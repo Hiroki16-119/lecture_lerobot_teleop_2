@@ -590,7 +590,14 @@ def record(
 def train(
     ctx: typer.Context,
     repo_id: str = typer.Option(None, "--repo-id", help="Dataset id ('name' → prefixed with your HF user). Required unless --resume."),
-    policy: str = typer.Option("act", "--policy", help="Policy type: act, diffusion, smolvla, pi0, ..."),
+    policy: str = typer.Option(None, "--policy", help="Policy type to train from scratch: act, diffusion, smolvla, pi0, ... (default act)."),
+    pretrained: str = typer.Option(
+        None,
+        "--pretrained",
+        help="Fine-tune from an existing checkpoint instead of training from scratch, e.g. "
+        "lerobot/smolvla_base or a local checkpoint dir. Policies with no zero-shot ability "
+        "(SmolVLA) need this. Mutually exclusive with --policy.",
+    ),
     device: str = typer.Option(None, "--device", help="cuda / mps / cpu (auto-detected if omitted)."),
     job_name: str = typer.Option(None, "--job-name", help="Defaults to <policy>_<dataset>."),
     output_dir: str = typer.Option(None, "--output-dir", help="Defaults to outputs/train/<job-name>."),
@@ -607,12 +614,30 @@ def train(
         _run(["lerobot-train", f"--config_path={cfg_path}", "--resume=true", *ctx.args])
     if not repo_id:
         raise typer.BadParameter("--repo-id is required (unless you pass --resume).")
+    if pretrained and policy:
+        # lerobot's parser rejects both: "Cannot specify both --policy.path and --policy.type".
+        raise typer.BadParameter(
+            "--pretrained and --policy are mutually exclusive: the checkpoint already carries its "
+            "policy type. Drop --policy."
+        )
     repo = _resolve_repo(repo_id)
-    job = job_name or f"{policy}_{repo.split('/')[-1]}"
+    if pretrained:
+        # A checkpoint dir holds the weights under `pretrained_model/`; _resolve_policy finds it.
+        source = _resolve_policy(pretrained)
+        # `lerobot/smolvla_base` -> `smolvla_base`; `outputs/.../checkpoints/last/pretrained_model` -> `last`.
+        tag = next(
+            (part for part in reversed(Path(source).parts) if part != "pretrained_model"),
+            "finetune",
+        )
+        policy_flag = f"--policy.path={source}"
+    else:
+        tag = policy = policy or "act"
+        policy_flag = f"--policy.type={policy}"
+    job = job_name or f"{tag}_{repo.split('/')[-1]}"
     cmd = [
         "lerobot-train",
         f"--dataset.repo_id={repo}",
-        f"--policy.type={policy}",
+        policy_flag,
         f"--output_dir={output_dir or f'outputs/train/{job}'}",
         f"--job_name={job}",
         f"--policy.device={device or _auto_device()}",

@@ -1,0 +1,213 @@
+# SmolVLA（SO-101 用）を実機で動かす手順
+
+🇬🇧 English version: [smolvla_so101.md](./smolvla_so101.md)
+
+VLA「SmolVLA」を SO-101 で動かす手順です。使うベースモデルは
+[`lerobot/smolvla_base`](https://huggingface.co/lerobot/smolvla_base) です。
+
+> **検証状況（2026-12-06）**: 環境定義とコマンドの組み立ては確認済みです。
+> **実機での動作とモデルの学習は未確認**です。最初の1回は運営に立ち会ってもらってください。
+
+## MolmoAct2 との一番の違い：ゼロショットでは動きません
+
+[MolmoAct2 の手順](./molmoact2_so101_ja.md)は「学習済みモデルをそのまま実機で動かす」でしたが、
+**SmolVLA はそれができません。** モデルカードにこう明記されています。
+
+> **Intended use: Base model to fine tune on your specific use case**
+
+`lerobot/smolvla_base` は**ファインチューニングの出発点**であって、完成品ではありません。
+そのまま実機に出すとデタラメに動きます。
+
+したがって手順はこうなります:
+
+```
+テレオペでデータを集める  →  smolvla_base から学習  →  実機で動かす
+```
+
+データ収集と学習は [README_ja.md の §6](../README_ja.md) と同じ流れです。この文書は
+**SmolVLA 固有の部分**（環境、カメラ名、学習、実行）だけを扱います。
+
+## なぜ SmolVLA を使うのか
+
+| | SmolVLA | MolmoAct2 |
+|---|---|---|
+| モデルサイズ | **0.9 GB**（約4.5億パラメータ） | 21.8 GB（約55億パラメータ） |
+| ゼロショット | **不可**。要ファインチューニング | 可 |
+| 全パラメータの学習 | **16GB の GPU で可能** | 55GiB 以上必要 |
+| 言語条件付け | あり | あり |
+| カメラ | 最大3台 | ちょうど2台 |
+
+MolmoAct2 は「そのまま動くが、自分の環境に合わせ込めない」。SmolVLA は「学習は必要だが、
+手元の GPU で自分のタスク専用に仕上げられる」。狙った作業の成功率を上げたいなら SmolVLA です。
+
+## 0. 必要なもの
+
+| 項目 | 条件 | 根拠 |
+|---|---|---|
+| PC（学習） | GPU 16GB 程度 | 0.9GB のモデルなので全パラメータ学習が載る |
+| PC（実行） | ロボットを繋いだ PC | 制御ループが 33ms ごとにカメラと関節を読む |
+| ディスク | 空き 5GB 程度 | ベースモデル 0.9GB + データセット + チェックポイント |
+| カメラ | 2台（視点が違うもの。例: 俯瞰と手首） | 最大3台まで使える |
+| アーム | leader + follower（データ収集に必要） | テレオペで教示データを作る |
+| デモ本数 | **50本以上**（できれば100本） | 1タスクあたりの目安 |
+
+学習と実行は別の PC で構いません。データセットとチェックポイントを持ち運べば済みます。
+
+## 1. アームを準備する
+
+README の §5 のとおり、ポート登録・モーター確認・校正まで済ませます。
+
+```bash
+pixi run set-port leader
+pixi run set-port follower
+pixi run check follower
+pixi run calibrate follower
+pixi run calibrate leader
+```
+
+MolmoAct2 と違い、SmolVLA は**自分で集めたデータで学習します**。学習時と実行時で同じ校正が
+使われるので、MolmoAct2 ほど校正の絶対精度には神経質にならなくて構いません。
+ただし**データ収集後に校正をやり直すと学習結果がずれる**ので、一連の作業中は校正を変えないでください。
+
+## 2. SmolVLA 用の環境を入れる
+
+通常のハンズオン環境とは別の環境 `smolvla` を用意してあります。既定の環境は変わりません。
+
+```bash
+pixi install -e smolvla
+pixi run -e smolvla python -c "from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy; import torch; print('env OK |', 'cuda:', torch.cuda.is_available())"
+```
+
+`env OK | cuda: True` が出れば準備完了です。以降、SmolVLA を使うコマンドは
+`pixi run -e smolvla ...` の形で実行します。
+
+> `pixi.toml` に依存を追加しているので、初回の `pixi install -e smolvla` は lock を更新します。
+> 追加されるのは `transformers` / `num2words` / `accelerate` です。
+
+## 3. ベースモデルを先にダウンロードする（約 0.9GB）
+
+MolmoAct2 の 44GB と違い、すぐ終わります。
+
+```bash
+pixi run -e smolvla hf download lerobot/smolvla_base
+```
+
+## 4. カメラを2台登録する（名前が重要）
+
+`lerobot/smolvla_base` の設定は、入力を `observation.images.camera1` / `camera2` / `camera3`
+と宣言しています。**データセット側のカメラ名を最初からこれに合わせておけば、学習時も実行時も
+名前の読み替えが一切不要になります。**
+
+```bash
+pixi run find-cameras opencv          # 番号を調べる
+
+pixi run set-camera camera1 --index 0   # 俯瞰
+pixi run set-camera camera2 --index 1   # 手首
+pixi run arms                           # 登録内容を確認
+```
+
+3台目を使う場合は `camera3` です。2台でも動きます（SmolVLA は欠けているカメラを許容します）。
+
+すでに `front` などの名前で録ってしまったデータセットを使う場合は、**学習時**に読み替えます:
+
+```bash
+--rename_map='{"observation.images.front": "observation.images.camera1", "observation.images.wrist": "observation.images.camera2"}'
+```
+
+`--rename_map` は事前学習チェックポイントがある場合のみ有効です（スクラッチ学習では
+データセット側の名前がそのまま使われるため）。
+
+## 5. データを集める
+
+README §6.1 と同じです。**タスク文は全エピソードで統一してください。**
+
+```bash
+pixi run record --task "pick up the carrot and put it on the cutting board" \
+  --repo-id food-to-board --episodes 50 --episode-time 30 --reset-time 15
+```
+
+成功率を左右するのはここです:
+
+- **毎回、対象物の位置と向きを変える。** 同じ位置ばかりだと1本の軌道を暗記するだけになります
+- 置き先（まな板など）の位置も少し動かす
+- 失敗したエピソードは右矢印ではなく**左矢印（やり直し）**で捨てる
+- あとから消す場合は `pixi run drop --repo-id food-to-board --episodes 3,7`
+
+録れたら中身を確認します:
+
+```bash
+pixi run viz --repo-id food-to-board --episode 0
+```
+
+## 6. 学習する
+
+**`--pretrained` を必ず付けてください。** 付けないとスクラッチ学習になり、事前学習の利点が
+まるごと失われます。
+
+```bash
+pixi run -e smolvla train --repo-id food-to-board \
+  --pretrained lerobot/smolvla_base \
+  --steps 20000 \
+  --batch-size 8
+```
+
+- `--pretrained`: 継続学習の出発点。`--policy` とは**同時に指定できません**（チェックポイントが
+  ポリシー種別を持っているため、lerobot 側が `Cannot specify both --policy.path and --policy.type`
+  で弾きます）
+- `--steps 20000`: SmolVLA のドキュメントが挙げている目安です
+- `--batch-size`: GPU メモリに合わせて調整します。足りなければ下げてください
+- チェックポイントは `outputs/train/smolvla_base_food-to-board/checkpoints/` に出ます
+- 学習は数時間かかります。GPU のある別マシンでも構いません（ロボットは不要です）
+
+比較対象として ACT も同じデータで学習できます。事前学習の効果を測りたいときに使ってください:
+
+```bash
+pixi run train --repo-id food-to-board --policy act --steps 20000
+```
+
+## 7. 実機で動かす
+
+```bash
+pixi run -e smolvla eval \
+  --policy outputs/train/smolvla_base_food-to-board/checkpoints/last \
+  --task "pick up the carrot and put it on the cutting board" \
+  --repo-id rollout_food \
+  --episodes 10 \
+  --max-rel 5
+```
+
+- `--task`: **学習時と同じ指示文**にしてください。SmolVLA は指示文を入力に使います
+- `--repo-id`: 実行を記録するデータセット名で、`rollout_` 始まりが必須です
+- `--max-rel 5`: 1ステップで動ける角度の上限です。最初は必ず付けます
+- `--policy` はチェックポイントのディレクトリでOK（`pretrained_model` は自動補完されます）
+- 推論デバイスは自動で選ばれます。明示するなら `--device cuda` です
+
+学習時と同じカメラ名を使っていれば `--rename_map` は不要です。
+
+## 8. 安全のために
+
+- 最初の実行は、アームの周りに物を置かず、片手を電源か Esc キーに置いて始めます
+- `--max-rel 5` を外すのは、動きが妥当だと確かめてからにします。不安なら `--max-rel 3` から
+- 学習が足りないモデルは**デタラメに動きます**。ステップ数が少ないチェックポイントを試すときほど
+  `--max-rel` を小さくしてください
+- 毎回同じ初期姿勢から始めます。想定外の動きをしたら、まず止めてから議論します
+
+## 9. うまく動かないとき
+
+| 症状 | 見るところ |
+|---|---|
+| `transformers` / `num2words` が無いというエラー | `-e smolvla` を付け忘れている。`pixi install -e smolvla` も確認 |
+| `Cannot specify both --policy.path and --policy.type` | `--pretrained` と `--policy` を同時に指定している。片方にする |
+| `All image features are missing from the batch` | カメラ名が `camera1` / `camera2` になっていない。`pixi run arms` で確認するか `--rename_map` を付ける |
+| `Visual feature mismatch ...` | 同上。実行時のカメラ名が学習時と違う |
+| CUDA のメモリ不足 | `--batch-size` を下げる。他のプロセスが GPU を使っていないか確認 |
+| 動きがとても遅い・固まる | ログの `device=` が `cpu` になっていないか（`--device cuda` を明示）、`--no-display` を付ける |
+| 的外れな動きをする | 学習ステップ数とデータ本数が足りているか。指示文が学習時と一致しているか |
+| 1本の軌道しか再現しない | データ収集時に対象物の位置を変えていない。録り直しが必要です |
+
+## 参考
+
+- [SmolVLA のモデルカード](https://huggingface.co/lerobot/smolvla_base)（用途、入出力、学習目的）
+- [SmolVLA 論文](https://arxiv.org/abs/2506.01844)
+- [`lerobot/svla_so101_pickplace`](https://huggingface.co/datasets/lerobot/svla_so101_pickplace)（SO-101 の公式デモデータセット。50エピソード、カメラ `up` / `side`）
+- [MolmoAct2 を実機で動かす手順](./molmoact2_so101_ja.md)（ゼロショットで動かしたい場合）

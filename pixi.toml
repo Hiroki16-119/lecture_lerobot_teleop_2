@@ -75,7 +75,9 @@ viz = "python scripts/so101.py viz"                  # usage: pixi run viz --rep
 drop = "python scripts/so101.py drop"                # usage: pixi run drop --repo-id name --episodes 0,2
 upload = "python scripts/so101.py upload"            # usage: pixi run upload --repo-id name  (existing local dataset)
 dashboard = "python scripts/monitor.py"
-train = "python scripts/so101.py train"              # usage: pixi run train --repo-id name [--policy act]
+# --pretrained fine-tunes an existing checkpoint; --policy trains from scratch. SmolVLA has no
+# zero-shot ability, so it always needs --pretrained lerobot/smolvla_base.
+train = "python scripts/so101.py train"              # usage: pixi run train --repo-id name [--policy act | --pretrained lerobot/smolvla_base]
 eval = "python scripts/so101.py eval"                # usage: pixi run eval --policy <ckpt> --task "..." --repo-id eval_name
 policy-test = "python scripts/so101.py policy-test"  # offline inference smoke test (no robot needed)
 
@@ -90,5 +92,15 @@ find-port = "lerobot-find-port"
 [feature.molmoact2.pypi-dependencies]
 lerobot = { version = "==0.7.0", extras = ["molmoact2"] }
 
+# --- Optional environment: SmolVLA (VLA) -----------------------------------
+# Adds the `smolvla` extra (transformers + num2words + accelerate) in its own env.
+# SmolVLA is ~0.9 GB against MolmoAct2's 21.8 GB, so a full fine-tune fits a 16 GB
+# GPU — but it has no zero-shot ability and must be fine-tuned on your own data
+# first. Use it with:  pixi run -e smolvla <task> ...
+# See docs/smolvla_so101_ja.md.
+[feature.smolvla.pypi-dependencies]
+lerobot = { version = "==0.7.0", extras = ["smolvla"] }
+
 [environments]
 molmoact2 = ["molmoact2"]
+smolvla = ["smolvla"]
