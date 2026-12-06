@@ -147,24 +147,48 @@ pixi run viz --repo-id food-to-board --episode 0
 thrown away.
 
 ```bash
-pixi run -e smolvla train --repo-id food-to-board \
-  --pretrained lerobot/smolvla_base \
-  --steps 20000 \
-  --batch-size 8
+pixi run -e smolvla train --repo-id food-to-board --pretrained lerobot/smolvla_base --steps 20000 --batch-size 8 --job-name smolvla_food_v1
 ```
 
 - `--pretrained`: what to fine-tune from. It **cannot be combined with `--policy`** — the
   checkpoint already carries its policy type, and lerobot rejects the pair with
   `Cannot specify both --policy.path and --policy.type`.
+- `--job-name`: **always pass it** (why, below).
 - `--steps 20000`: the figure SmolVLA's own documentation works with.
 - `--batch-size`: lower it if the GPU runs out of memory.
-- Checkpoints land in `outputs/train/smolvla_base_food-to-board/checkpoints/`.
 - Training takes hours and needs no robot, so another GPU machine is fine.
+
+> **Writing it across lines.** A trailing `\` only continues the line when it is the **last
+> character**. One space after it ends the line, and the next line runs as its own command —
+> `--job-name: command not found`. When in doubt, use the single line above.
+
+### Why `--job-name`
+
+Output goes to `outputs/train/<job-name>/`. Omitted, the name is
+`<tail of --pretrained>_<dataset>` — here `smolvla_base_food-to-board`. **It is the same every
+time, so a second training run stops with:**
+
+```
+FileExistsError: Output directory outputs/train/smolvla_base_food-to-board already exists
+and resume is False. Please change your output directory
+```
+
+That is lerobot refusing to **overwrite an earlier result**. It stops before training, so
+nothing is damaged — rerun with a different `--job-name`.
+
+Naming the runs `smolvla_food_v1` → `v2` → `v3` keeps them apart when you compare them on the
+arm later.
+
+```bash
+ls outputs/train/                                   # every run so far
+ls outputs/train/smolvla_food_v1/checkpoints/       # checkpoints (last is the newest)
+du -sh outputs/train/*                              # if disk gets tight
+```
 
 For a baseline, ACT trains on the same dataset — useful for measuring what the pretraining buys:
 
 ```bash
-pixi run train --repo-id food-to-board --policy act --steps 20000
+pixi run train --repo-id food-to-board --policy act --steps 20000 --job-name act_food_v1
 ```
 
 ## 6-b. Training again after adding data
@@ -179,7 +203,7 @@ Still one dataset, so just train again under a different job name.
 pixi run -e smolvla train --repo-id food-to-board \
   --pretrained lerobot/smolvla_base \
   --steps 20000 --batch-size 8 \
-  --job-name smolvla_food_v2        # an existing output dir raises FileExistsError
+  --job-name smolvla_food_v2        # one name per run (see section 6)
 ```
 
 ### Recorded under a different `--repo-id` (e.g. `food-to-board-2`)
@@ -207,7 +231,7 @@ the merged dataset keeps a unified task table and every episode keeps its own in
 
 ```bash
 pixi run -e smolvla train --repo-id food-to-board-2 \
-  --pretrained outputs/train/smolvla_base_food-to-board/checkpoints/last \
+  --pretrained outputs/train/smolvla_food_v1/checkpoints/last \
   --steps 10000 --batch-size 8 \
   --job-name smolvla_food_v2
 ```
@@ -233,7 +257,7 @@ behaviour is easier to reason about.
 With separate `--job-name`s you can compare them on the arm.
 
 ```bash
-pixi run -e smolvla eval --policy outputs/train/smolvla_base_food-to-board/checkpoints/last \
+pixi run -e smolvla eval --policy outputs/train/smolvla_food_v1/checkpoints/last \
   --task "..." --repo-id rollout_v1 --episodes 10 --max-rel 5
 pixi run -e smolvla eval --policy outputs/train/smolvla_food_merged/checkpoints/last \
   --task "..." --repo-id rollout_v2 --episodes 10 --max-rel 5
@@ -243,22 +267,55 @@ pixi run -e smolvla eval --policy outputs/train/smolvla_food_merged/checkpoints/
 
 ## 7. Run it on the arm
 
+Use the directory named by the `--job-name` from section 6. Check it first:
+
 ```bash
-pixi run -e smolvla eval \
-  --policy outputs/train/smolvla_base_food-to-board/checkpoints/last \
-  --task "pick up the carrot and put it on the cutting board" \
-  --repo-id rollout_food \
-  --episodes 10 \
-  --max-rel 5
+ls outputs/train/smolvla_food_v1/checkpoints/      # use last if it is there
 ```
 
-- `--task`: **the same instruction you trained with**. SmolVLA conditions on it.
-- `--repo-id`: the dataset recording this run; the name must start with `rollout_`.
-- `--max-rel 5`: cap on how far a joint may move per step. Always use it at first.
-- `--policy` accepts the checkpoint directory; `pretrained_model` is filled in automatically.
+**Run one slow episode first.**
+
+```bash
+pixi run -e smolvla eval --policy outputs/train/smolvla_food_v1/checkpoints/last --task "pick up the carrot and put it on the cutting board" --repo-id rollout_food_v1 --episodes 1 --max-rel 3 --no-display
+```
+
+Once the motion looks sane, run the real count:
+
+```bash
+pixi run -e smolvla eval --policy outputs/train/smolvla_food_v1/checkpoints/last --task "pick up the carrot and put it on the cutting board" --repo-id rollout_food_v1 --episodes 10 --max-rel 5 --no-display
+```
+
+- `--policy`: the directory **named by section 6's `--job-name`**. `checkpoints/last` is enough;
+  `pretrained_model` is filled in automatically.
+- `--task`: **the same instruction you trained with, word for word.** SmolVLA conditions on it,
+  so a different string is a different task.
+- `--repo-id`: the dataset recording this run; must start with `rollout_`. **Change it per
+  training run** (`rollout_food_v1` -> `v2`) so the results stay comparable.
+- `--max-rel`: cap on how far a joint may move per step. **Always use it here.** Unlike
+  recording, this is autonomous motion and needs the guard (see the note in section 5).
+- `--no-display`: no Rerun viewer. Required where `batcher_output: Sender has been blocked ...`
+  appears.
 - The inference device is picked automatically; force it with `--device cuda`.
 
 With the camera names kept the same as at training, no `--rename_map` is needed.
+
+Review afterwards:
+
+```bash
+pixi run viz --repo-id rollout_food_v1 --episode 0
+```
+
+### Comparing versions
+
+Keep `--job-name` and `--repo-id` in step and the runs line up:
+
+| Training | Deployment |
+|---|---|
+| `--job-name smolvla_food_v1` | `--policy outputs/train/smolvla_food_v1/checkpoints/last --repo-id rollout_food_v1` |
+| `--job-name smolvla_food_v2` | `--policy outputs/train/smolvla_food_v2/checkpoints/last --repo-id rollout_food_v2` |
+
+"How many out of 10 did the success rate move when the dataset grew" is the experiment. Decide
+what counts as a success (e.g. "on the board within 30 s") **before** you run.
 
 ## 8. Safety
 

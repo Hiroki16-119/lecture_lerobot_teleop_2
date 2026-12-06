@@ -147,24 +147,48 @@ pixi run viz --repo-id food-to-board --episode 0
 まるごと失われます。
 
 ```bash
-pixi run -e smolvla train --repo-id food-to-board \
-  --pretrained lerobot/smolvla_base \
-  --steps 20000 \
-  --batch-size 8
+pixi run -e smolvla train --repo-id food-to-board --pretrained lerobot/smolvla_base --steps 20000 --batch-size 8 --job-name smolvla_food_v1
 ```
 
 - `--pretrained`: 継続学習の出発点。`--policy` とは**同時に指定できません**（チェックポイントが
   ポリシー種別を持っているため、lerobot 側が `Cannot specify both --policy.path and --policy.type`
   で弾きます）
+- `--job-name`: **毎回つけてください。**（理由は下記）
 - `--steps 20000`: SmolVLA のドキュメントが挙げている目安です
 - `--batch-size`: GPU メモリに合わせて調整します。足りなければ下げてください
-- チェックポイントは `outputs/train/smolvla_base_food-to-board/checkpoints/` に出ます
 - 学習は数時間かかります。GPU のある別マシンでも構いません（ロボットは不要です）
+
+> **複数行で打つときの注意。** 行末の `\` は**その行の最後の文字**でないと継続になりません。
+> 後ろに空白が1つでもあると行がそこで切れ、次の行が別コマンドとして実行されて
+> `--job-name: command not found` になります。迷ったら上のように1行で打ってください。
+
+### `--job-name` をつける理由
+
+出力先は `outputs/train/<job-name>/` になります。省略すると
+`<--pretrained の末尾>_<データセット名>`、この例なら `smolvla_base_food-to-board` が使われます。
+**毎回同じ名前になるので、2 回目の学習でこうなります:**
+
+```
+FileExistsError: Output directory outputs/train/smolvla_base_food-to-board already exists
+and resume is False. Please change your output directory
+```
+
+lerobot が既存の学習結果を**勝手に上書きしない**ための保護です。学習前に止まるので、
+モデルが壊れることはありません。`--job-name` を変えて実行し直してください。
+
+名前は自分で決められるので、`smolvla_food_v1` → `v2` → `v3` のように版を切っておくと、
+あとで実機で比較するときにどれがどれか分かります。
+
+```bash
+ls outputs/train/                                   # これまでの学習結果
+ls outputs/train/smolvla_food_v1/checkpoints/       # チェックポイント（last が最新）
+du -sh outputs/train/*                              # 容量が気になったら
+```
 
 比較対象として ACT も同じデータで学習できます。事前学習の効果を測りたいときに使ってください:
 
 ```bash
-pixi run train --repo-id food-to-board --policy act --steps 20000
+pixi run train --repo-id food-to-board --policy act --steps 20000 --job-name act_food_v1
 ```
 
 ## 6-b. データを足したあとに学習し直す
@@ -179,7 +203,7 @@ pixi run train --repo-id food-to-board --policy act --steps 20000
 pixi run -e smolvla train --repo-id food-to-board \
   --pretrained lerobot/smolvla_base \
   --steps 20000 --batch-size 8 \
-  --job-name smolvla_food_v2        # ← 出力先が既存だと FileExistsError になるので変える
+  --job-name smolvla_food_v2        # ← 版ごとに変える（§6 参照）
 ```
 
 ### 別の `--repo-id` に録った場合（例: `food-to-board-2`）
@@ -208,7 +232,7 @@ pixi run -e smolvla train --repo-id food-merged \
 
 ```bash
 pixi run -e smolvla train --repo-id food-to-board-2 \
-  --pretrained outputs/train/smolvla_base_food-to-board/checkpoints/last \
+  --pretrained outputs/train/smolvla_food_v1/checkpoints/last \
   --steps 10000 --batch-size 8 \
   --job-name smolvla_food_v2
 ```
@@ -233,7 +257,7 @@ pixi run -e smolvla train --repo-id food-to-board-2 \
 `--job-name` を分けておけば、実機で新旧を比較できます。
 
 ```bash
-pixi run -e smolvla eval --policy outputs/train/smolvla_base_food-to-board/checkpoints/last \
+pixi run -e smolvla eval --policy outputs/train/smolvla_food_v1/checkpoints/last \
   --task "..." --repo-id rollout_v1 --episodes 10 --max-rel 5
 pixi run -e smolvla eval --policy outputs/train/smolvla_food_merged/checkpoints/last \
   --task "..." --repo-id rollout_v2 --episodes 10 --max-rel 5
@@ -243,22 +267,55 @@ pixi run -e smolvla eval --policy outputs/train/smolvla_food_merged/checkpoints/
 
 ## 7. 実機で動かす
 
+使うのは §6 でつけた `--job-name` のディレクトリです。まず中身を確認します。
+
 ```bash
-pixi run -e smolvla eval \
-  --policy outputs/train/smolvla_base_food-to-board/checkpoints/last \
-  --task "pick up the carrot and put it on the cutting board" \
-  --repo-id rollout_food \
-  --episodes 10 \
-  --max-rel 5
+ls outputs/train/smolvla_food_v1/checkpoints/      # last があればそれを使う
 ```
 
-- `--task`: **学習時と同じ指示文**にしてください。SmolVLA は指示文を入力に使います
-- `--repo-id`: 実行を記録するデータセット名で、`rollout_` 始まりが必須です
-- `--max-rel 5`: 1ステップで動ける角度の上限です。最初は必ず付けます
-- `--policy` はチェックポイントのディレクトリでOK（`pretrained_model` は自動補完されます）
+**初回は 1 本だけ、遅く流してください。**
+
+```bash
+pixi run -e smolvla eval --policy outputs/train/smolvla_food_v1/checkpoints/last --task "pick up the carrot and put it on the cutting board" --repo-id rollout_food_v1 --episodes 1 --max-rel 3 --no-display
+```
+
+動きの方向が妥当だと確認できたら、本番の本数で回します。
+
+```bash
+pixi run -e smolvla eval --policy outputs/train/smolvla_food_v1/checkpoints/last --task "pick up the carrot and put it on the cutting board" --repo-id rollout_food_v1 --episodes 10 --max-rel 5 --no-display
+```
+
+- `--policy`: **§6 の `--job-name` と同じ名前**のディレクトリ。`checkpoints/last` でOKで、
+  `pretrained_model` は自動補完されます
+- `--task`: **学習時と一字一句同じ指示文**にしてください。SmolVLA は指示文を入力に使うので、
+  違うと別タスク扱いになります
+- `--repo-id`: 実行を記録するデータセット名で、`rollout_` 始まりが必須です。
+  **学習のたびに名前を変えてください**（`rollout_food_v1` → `v2`）。あとで比較できます
+- `--max-rel`: 1ステップで動ける角度の上限。**ここでは必ず付けます。**
+  データ収集時とは逆で、自律動作なので安全装置が要ります（§5 の注記を参照）
+- `--no-display`: Rerun ビューアを出しません。`batcher_output: Sender has been blocked ...` が
+  出る環境ではこれが必須です
 - 推論デバイスは自動で選ばれます。明示するなら `--device cuda` です
 
 学習時と同じカメラ名を使っていれば `--rename_map` は不要です。
+
+結果はあとから見返せます:
+
+```bash
+pixi run viz --repo-id rollout_food_v1 --episode 0
+```
+
+### 版を比較する
+
+`--job-name` と `--repo-id` を版ごとに分けておけば、実機で並べて比べられます。
+
+| 学習 | 実行 |
+|---|---|
+| `--job-name smolvla_food_v1` | `--policy outputs/train/smolvla_food_v1/checkpoints/last --repo-id rollout_food_v1` |
+| `--job-name smolvla_food_v2` | `--policy outputs/train/smolvla_food_v2/checkpoints/last --repo-id rollout_food_v2` |
+
+**「データを何本に増やしたら成功率が何回/10 変わったか」**がそのまま実験結果になります。
+何を成功とするか（例:「30 秒以内にまな板の上に乗る」）は、**実行する前に**決めておいてください。
 
 ## 8. 安全のために
 
