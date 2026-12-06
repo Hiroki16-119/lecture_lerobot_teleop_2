@@ -283,7 +283,7 @@ lerobot は既存データセットを上書きしません（`FileExistsError`�
 
 ```bash
 pixi run record ... --repo-id record-test --overwrite        # 削除して新規作成
-pixi run record ... --repo-id record-test --resume=true      # 追記（エピソード追加）
+pixi run record ... --repo-id record-test --resume           # 追記（エピソード追加）
 pixi run record ... --repo-id record-test-2                  # 別名にする
 ```
 

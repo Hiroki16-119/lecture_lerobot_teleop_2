@@ -295,7 +295,7 @@ recording you have three choices:
 
 ```bash
 pixi run record ... --repo-id record-test --overwrite        # delete & start fresh
-pixi run record ... --repo-id record-test --resume=true      # append more episodes
+pixi run record ... --repo-id record-test --resume           # append more episodes
 pixi run record ... --repo-id record-test-2                  # just use a new name
 ```
 
