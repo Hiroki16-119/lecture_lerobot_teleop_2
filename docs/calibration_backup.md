@@ -4,12 +4,32 @@
 
 How to carry a calibration across days, machines and people **without recalibrating**.
 
-## Why it matters
+## First, two things that get confused: the id is not the calibration
 
-What `pixi run calibrate` decides is each motor's **`homing_offset` (which position counts as
-zero)** and its **range of motion** (`range_min` / `range_max`).
+| Command | What it does | Where it is written |
+|---|---|---|
+| `set-port follower --id X` | finds the serial port and decides that **this arm is called `X`**. It sets **no** zero | `.so101_arms.json` |
+| `calibrate follower` | decides **the zero (`homing_offset`) and the range of motion** | `~/.cache/.../calibration/robots/so101_follower/`**`X`**`.json`, and the servos |
 
-Change it and **the same physical pose reads as a different angle**.
+**"Calibration" and "setting the zero" are the same thing.** The `id` is separate — it is just
+the *filename* the calibration is filed under.
+
+```
+set-port follower --id food_follower   -> "this arm is food_follower"
+calibrate follower                      -> writes zero and range into food_follower.json
+(every later connection)                -> looks for food_follower.json and loads it
+```
+
+So the id is a **pointer to the calibration file**. Change it and lerobot looks for a different
+file; if there is none, calibration starts there and then.
+
+> The calibration also lives **in the servos' own registers** (`Homing_Offset`,
+> `Min_Position_Limit`, `Max_Position_Limit`). The JSON is a copy. lerobot's `is_calibrated`
+> checks that **the file and the servos agree**.
+
+## Why you must not recalibrate mid-project
+
+Change `homing_offset` and **the same physical pose reads as a different angle**.
 
 ```
 recorded under calibration A:  some pose -> "shoulder = 30 deg"
@@ -19,123 +39,173 @@ after recalibration B:         same pose -> "shoulder = 35 deg"
 The dataset says "given this image, output 30", but on the robot 30 now means a different pose.
 **Every joint is off, and nothing raises an error.**
 
-So: **do not recalibrate between collecting data, training, and running on the arm.**
-
-## Where the calibration lives
-
-Not in the repository — in the home cache.
-
 ```
-~/.cache/huggingface/lerobot/calibration/robots/so101_follower/<id>.json
-~/.cache/huggingface/lerobot/calibration/teleoperators/so101_leader/<id>.json
+calibrate -> record -> train -> run on the arm
+          └────── do not recalibrate in here ──────┘
 ```
 
-It holds five numbers per motor:
+---
 
-```json
-{ "shoulder_pan": { "id": 1, "drive_mode": 0, "homing_offset": -312,
-                    "range_min": 764, "range_max": 3284 }, ... }
+# A. What to do the first time
+
+```bash
+# 1. Register the port and the id. Pick the id yourself and write it down
+#    (leaving the default my_awesome_follower_arm is how a calibration gets orphaned).
+pixi run set-port follower --id food_follower
+pixi run set-port leader   --id food_leader
+
+# 2. Only if motor IDs are unset or a motor was replaced.
+pixi run setup-motors follower
+
+# 3. Diagnose. Catch a non-responding motor or an out-of-range joint here.
+pixi run check follower
+pixi run check leader
+
+# 4. Calibrate. Both the leader and the follower need it.
+pixi run calibrate follower
+pixi run calibrate leader
+
+# 5. Back it up. Once is enough — there is no periodic saving to do.
+mkdir -p ~/so101_backup
+cp -r ~/.cache/huggingface/lerobot/calibration ~/so101_backup/
+cp .so101_arms.json ~/so101_backup/
+pixi run check follower > ~/so101_backup/check_follower.txt
+pixi run check leader   > ~/so101_backup/check_leader.txt
 ```
 
-lerobot loads this file automatically when it exists, so **a new day needs no recalibration**:
-plug the arm in, run `pixi run teleop`, and it works.
+- `calibrate` reads the saved port and id, so it **cannot run before `set-port`**.
+- Motor IDs have to exist before calibration, or the bus cannot talk to the motors.
+- The `check_*.txt` from step 5 is the **fingerprint** you will diff against later.
 
-`<id>` is the id you registered with `pixi run set-port`. **That id is the key that points at
-the calibration file.**
+> **Skip calibration and `teleop` or `record` will start it for you, mid-session.** lerobot's
+> `connect()` is `if not self.is_calibrated: self.calibrate()`. Being asked to pose the arm in
+> the middle of a recording run is not what you want.
 
-## Four ways it gets lost
+---
 
-| Cause | What happens |
-|---|---|
-| **Re-cloning the repository** | `.so101_arms.json` is gitignored, so it is gone. Registering again **under a different id creates a fresh calibration file** and orphans the old one |
-| **Working on another PC** | a different `~/.cache`, so no calibration at all |
-| **A shared lab PC** | someone recalibrating the same id overwrites it |
-| **Something moved physically** (horn slipped, motor swapped) | the file still loads **without any error** — it just no longer matches reality |
+# B. What to do every time after that
 
-The last one is the nasty one: it passes silently until you watch the arm misbehave.
+**Normally nothing.** The calibration sits in `~/.cache` and is loaded automatically on connect.
+By situation:
 
-## 1. Choose your own id and write it down (most important)
+## B-1. Same PC, carrying on (the arm was not touched)
 
-Do not leave it at the default `my_awesome_follower_arm`.
+**Nothing to do.** To check the fingerprint anyway:
+
+```bash
+pixi run arms                                    # ids and ports
+pixi run check follower > /tmp/now.txt
+diff ~/so101_backup/check_follower.txt /tmp/now.txt
+```
+
+`raw_pos` and `true_pos` move with the arm's current pose, so differences there are fine.
+For **the `homing_off` column only**:
+
+```bash
+diff <(awk '{print $1, $4}' ~/so101_backup/check_follower.txt) \
+     <(awk '{print $1, $4}' /tmp/now.txt)
+```
+
+A difference here means someone recalibrated, or something moved physically.
+
+## B-2. Re-cloned the repository (same PC)
+
+`.so101_arms.json` is gitignored and therefore gone, but **the calibration is in `~/.cache` and
+survived.** Just register again under the same id.
+
+```bash
+pixi run set-port follower --id food_follower
+pixi run set-port leader   --id food_leader
+pixi run arms
+```
+
+**A different id here loses the calibration.** Do not take the default name.
+
+## B-3. Another PC, or `~/.cache` was lost
+
+Restore from the backup.
+
+```bash
+cp -r ~/so101_backup/calibration ~/.cache/huggingface/lerobot/
+cp ~/so101_backup/.so101_arms.json .
+pixi run arms
+```
+
+**Ports differ per machine.** If the restored ports are wrong, register again **keeping the same
+id** — the calibration is kept.
 
 ```bash
 pixi run set-port follower --id food_follower
 pixi run set-port leader   --id food_leader
 ```
 
-After a re-clone, **registering again with `--id food_follower` picks the same calibration file
-back up**. As long as you know the id, there is nothing to redo.
+## B-4. When the calibration prompt appears
 
-The id is stored in `.so101_arms.json`; `pixi run arms` prints it.
+On connect, or whenever the servos and the file disagree:
 
-## 2. Back it up
-
-Two things: the calibration itself, and the registry that records the id.
-
-```bash
-mkdir -p ~/so101_backup
-cp -r ~/.cache/huggingface/lerobot/calibration ~/so101_backup/
-cp .so101_arms.json ~/so101_backup/
-
-# keep the fingerprint too (see below)
-pixi run check follower > ~/so101_backup/check_follower.txt
-pixi run check leader   > ~/so101_backup/check_leader.txt
+```
+Press ENTER to use provided calibration file associated with the id food_follower,
+or type 'c' and press ENTER to run calibration:
 ```
 
-The moment right after finishing a recording session is the one worth capturing.
+| Input | Result |
+|---|---|
+| **ENTER** | **writes the existing file back to the servos and returns.** No posing required |
+| `c` + ENTER | runs a real calibration and **overwrites both the file and the servos** |
 
-> `.so101_arms.json` holds **that machine's serial ports**. Restored on another PC the ports are
-> probably different, so run `pixi run set-port` again there. **The calibration survives as long
-> as the id is the same.**
+**Press ENTER.** Only type `c` when you mean to redo it.
 
-## 3. Restore it
+The prompt only appears **when the file exists**. With no file, the real calibration procedure
+(middle of the range, then end to end) starts immediately.
+
+---
+
+# Redoing a calibration
+
+## What gets overwritten
+
+Running `calibrate` under the same id and answering `c`:
+
+- `<id>.json` is replaced. **The old values are gone** (unrecoverable without a backup).
+- **The servo registers are rewritten too.**
+- Data recorded under the old calibration becomes **invalid**.
+- A policy trained on that data becomes **invalid**.
+
+## Redo without losing the old one (A/B)
+
+**Calibrate under a different id and the old file stays untouched.**
 
 ```bash
-cp -r ~/so101_backup/calibration ~/.cache/huggingface/lerobot/
-cp ~/so101_backup/.so101_arms.json .
-pixi run arms            # check the ids and ports
+pixi run set-port follower --id food_follower_v2
+pixi run calibrate follower        # creates food_follower_v2.json
 ```
 
-If the ports changed (cable re-plugged, different PC), register again **with the same id**:
+The servos still get the new values — that part is unavoidable.
+
+To go back, register under the old id and connect. The file is still there, so the B-4 prompt
+appears: **press ENTER and the old values are written back to the servos.**
 
 ```bash
 pixi run set-port follower --id food_follower
+pixi run check follower            # press ENTER at the prompt
 ```
 
-## 4. Check the fingerprint when you resume
+> The `homing_off` that `check` prints is **the servos' current value**. Switching the id alone
+> does not change it — it stays on the new values **until the write-back happens**. Keep that in
+> mind when comparing fingerprints.
 
-`pixi run check follower` prints each motor's `homing_offset`. **That is the fingerprint.**
-
-```
-motor          id  raw_pos  homing_off  true_pos  calib_off
-shoulder_pan    1     2041        -312      1729       -318
-shoulder_lift   2     1987         145      2132         85
-...
-```
-
-Compare the `homing_off` column against the `check_follower.txt` you saved. It takes 30 seconds.
-
-```bash
-pixi run check follower > /tmp/now.txt
-diff <(awk '{print $1, $4}' ~/so101_backup/check_follower.txt) <(awk '{print $1, $4}' /tmp/now.txt)
-```
-
-`raw_pos` and `true_pos` change with the arm's current pose — ignore them.
-**A changed `homing_off` means someone recalibrated, or something moved physically.**
-
-## 5. Deciding whether to recalibrate
+## Deciding whether to recalibrate
 
 | Situation | Recalibrate | Training data |
 |---|---|---|
 | Just a new day, arm untouched | **no** | still valid |
 | `homing_off` matches the saved fingerprint | **no** | still valid |
-| Moved to another PC (backup available) | no — restore it | still valid |
+| Moved to another PC (backup available) | no — restore, see B-3 | still valid |
+| Re-cloned but registered under the same id | no — see B-2 | still valid |
 | `homing_off` changed | **yes** | **record again** |
 | Horn or motor was touched | **yes** | **record again** |
 
-**Recalibrating invalidates the training data**, for the reason at the top: the same pose now
-reads as a different angle. A policy already trained under the old calibration will not behave
-correctly under the new one either.
+---
 
 ## Note: MolmoAct2 is a different case
 

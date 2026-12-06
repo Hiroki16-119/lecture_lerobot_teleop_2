@@ -4,12 +4,33 @@
 
 複数日・複数台・複数人にまたがる作業で、**校正をやり直さずに済ませる**ための手順です。
 
-## なぜ気をつけるのか
+## 先に用語の整理 — id と校正は別物です
 
-`pixi run calibrate` が決めているのは、各モーターの **`homing_offset`（どこを 0 度とみなすか）** と
-**可動域（`range_min` / `range_max`）** です。
+よく混同されますが、この2つは別の作業です。
 
-これがずれると、**同じ物理姿勢が違う角度として読まれます**。
+| コマンド | 何をするか | どこに書かれるか |
+|---|---|---|
+| `set-port follower --id X` | シリアルポートを検出し、**このアームを `X` という名前で呼ぶ**と決める。**0度は一切設定しない** | `.so101_arms.json` |
+| `calibrate follower` | **0度の基準（`homing_offset`）と可動域を決める** | `~/.cache/.../calibration/robots/so101_follower/`**`X`**`.json` とサーボ本体 |
+
+**「校正」と「0度の設定」は同じもの**です。`id` はそれとは別で、**校正ファイルのファイル名**にすぎません。
+
+```
+set-port follower --id food_follower   → 「このアームは food_follower」と記録
+calibrate follower                      → food_follower.json に 0度と可動域を書く
+（以後の接続）                           → food_follower.json を探して読む
+```
+
+つまり id は**校正ファイルへのポインタ**です。id が変わると別のファイルを探しに行き、無ければ
+その場で校正が始まります。
+
+> 校正値は**サーボ本体のレジスタにも書かれています**（`Homing_Offset` / `Min_Position_Limit` /
+> `Max_Position_Limit`）。JSON はその控えです。lerobot の `is_calibrated` は
+> **ファイルとサーボが一致するか**を見ています。
+
+## なぜ再校正してはいけないのか
+
+`homing_offset` がずれると、**同じ物理姿勢が違う角度として読まれます**。
 
 ```
 校正 A で記録:    ある姿勢 → 「肩 = 30 度」
@@ -17,123 +38,174 @@
 ```
 
 学習データには「この画像のとき 30 を出力せよ」と書いてあるのに、実機では 30 が別の姿勢を指します。
-**全関節がずれたまま動きます。** しかもエラーは出ません。
-
-だから **データ収集 → 学習 → 実機実行 の一連の作業中は、再校正してはいけません。**
-
-## 校正はどこに保存されるか
-
-リポジトリの中ではなく、ホームのキャッシュです。
+**全関節がずれたまま動きます。エラーは出ません。**
 
 ```
-~/.cache/huggingface/lerobot/calibration/robots/so101_follower/<id>.json
-~/.cache/huggingface/lerobot/calibration/teleoperators/so101_leader/<id>.json
+校正 → データ収集 → 学習 → 実機実行
+     └────── この間は再校正しない ──────┘
 ```
 
-中身は 1 モーターにつき 5 個の数値だけです。
+---
 
-```json
-{ "shoulder_pan": { "id": 1, "drive_mode": 0, "homing_offset": -312,
-                    "range_min": 764, "range_max": 3284 }, ... }
+# A. 初回にやること
+
+```bash
+# 1. ポートと id を登録する。id は自分で決めて必ず記録すること
+#    （既定の my_awesome_follower_arm のままだと、再クローン時に迷子になりやすい）
+pixi run set-port follower --id food_follower
+pixi run set-port leader   --id food_leader
+
+# 2. モーター ID が未設定・交換した場合だけ（通常は不要）
+pixi run setup-motors follower
+
+# 3. 診断。応答しないモータや範囲外の関節をここで潰す
+pixi run check follower
+pixi run check leader
+
+# 4. 校正。リーダーとフォロワーの両方に必要
+pixi run calibrate follower
+pixi run calibrate leader
+
+# 5. バックアップ。ここで 1 回取れば以後は不要
+mkdir -p ~/so101_backup
+cp -r ~/.cache/huggingface/lerobot/calibration ~/so101_backup/
+cp .so101_arms.json ~/so101_backup/
+pixi run check follower > ~/so101_backup/check_follower.txt
+pixi run check leader   > ~/so101_backup/check_leader.txt
 ```
 
-lerobot は接続時にこのファイルがあれば**自動で読み込みます**。
-つまり**日をまたいでも再校正は不要**です。アームを繋いで `pixi run teleop` すればそのまま動きます。
+- `calibrate` は保存済みの port と id を読むので、**`set-port` より先には実行できません**
+- モーター ID の割り当ても校正より先です（バスが通信できないと校正できないため）
+- 手順 5 の `check_*.txt` が、あとで照合する**指紋**になります
 
-`<id>` は `pixi run set-port` で登録した id です。**この id が校正ファイルを指す鍵**になります。
+> **校正を忘れて `teleop` や `record` を実行すると、その場で校正プロンプトが始まります。**
+> lerobot の `connect()` が `if not self.is_calibrated: self.calibrate()` となっているためです。
+> 記録セッションの途中で姿勢合わせをさせられるので、先に済ませてください。
 
-## 失われる4つの原因
+---
 
-| 原因 | 何が起きるか |
-|---|---|
-| **リポジトリを再クローン** | `.so101_arms.json` は `.gitignore` 済みなので消えます。`set-port` をやり直すとき**違う id を付けると別の校正ファイルが新規作成**され、前の校正は孤児になります |
-| **別の PC で作業** | `~/.cache` が違うので校正が無い状態から始まります |
-| **共用 PC で他の人が再校正** | 同じ id なら上書きされます |
-| **物理的に変わった**（ホーンがずれた、モーター交換） | ファイルは残るので**エラーも出ずに読み込まれます**。でも現実と合っていません |
+# B. 2 回目以降にやること
 
-4 番目が一番やっかいです。黙って通るので、動かしてみるまで気づけません。
+**原則として校正は不要です。** `~/.cache` に残っていて、接続時に自動で読み込まれます。
+状況別に、やることだけ挙げます。
 
-## 1. id を自分で決めて記録する（最重要）
+## B-1. 同じ PC で続きをやる（アームは触っていない）
 
-既定の `my_awesome_follower_arm` のままにせず、作業ごとに明示します。
+**何もしなくて構いません。** 念のため指紋を照合するなら:
+
+```bash
+pixi run arms                                    # id とポートの確認
+pixi run check follower > /tmp/now.txt
+diff ~/so101_backup/check_follower.txt /tmp/now.txt
+```
+
+`raw_pos` と `true_pos` はアームの今の姿勢で変わるので、差分が出ても問題ありません。
+**`homing_off` の列だけ**見たい場合:
+
+```bash
+diff <(awk '{print $1, $4}' ~/so101_backup/check_follower.txt) \
+     <(awk '{print $1, $4}' /tmp/now.txt)
+```
+
+ここに差分が出たら、誰かが再校正したか、物理的に何かが変わっています。
+
+## B-2. リポジトリを再クローンした（同じ PC）
+
+`.so101_arms.json` は `.gitignore` されているので消えますが、**校正ファイルは `~/.cache` にあるので無事です。**
+同じ id で登録し直すだけです。
+
+```bash
+pixi run set-port follower --id food_follower
+pixi run set-port leader   --id food_leader
+pixi run arms
+```
+
+**ここで違う id を付けると、前の校正を見失います。** 既定名のまま進めないでください。
+
+## B-3. 別の PC で作業する／`~/.cache` を失った
+
+バックアップから復元します。
+
+```bash
+cp -r ~/so101_backup/calibration ~/.cache/huggingface/lerobot/
+cp ~/so101_backup/.so101_arms.json .
+pixi run arms
+```
+
+**ポートはマシンごとに違います。** `.so101_arms.json` のポートが合わない場合は、
+**同じ id のまま**登録し直してください。校正は維持されます。
 
 ```bash
 pixi run set-port follower --id food_follower
 pixi run set-port leader   --id food_leader
 ```
 
-こうしておけば、再クローンしても **`--id food_follower` で登録し直すだけで同じ校正ファイルを拾います**。
-id さえ分かっていれば校正のやり直しは不要です。
+## B-4. 校正プロンプトが出たとき
 
-id は `.so101_arms.json` に入っています。`pixi run arms` でいつでも確認できます。
+接続時やサーボとファイルが食い違ったときに、これが出ます。
 
-## 2. 保存する
-
-バックアップ対象は 2 つです。校正本体と、id を記録した registry です。
-
-```bash
-mkdir -p ~/so101_backup
-cp -r ~/.cache/huggingface/lerobot/calibration ~/so101_backup/
-cp .so101_arms.json ~/so101_backup/
-
-# 指紋（後述）も一緒に残しておく
-pixi run check follower > ~/so101_backup/check_follower.txt
-pixi run check leader   > ~/so101_backup/check_leader.txt
+```
+Press ENTER to use provided calibration file associated with the id food_follower,
+or type 'c' and press ENTER to run calibration:
 ```
 
-データ収集が終わった直後にこれを取っておくのが一番効きます。
+| 入力 | 結果 |
+|---|---|
+| **Enter** | **既存ファイルをサーボに書き戻して終了。** 姿勢を取り直す必要はありません |
+| `c` + Enter | 実際の校正が走り、**ファイルもサーボも上書き**されます |
 
-> `.so101_arms.json` には**その PC のシリアルポート**が入っています。別の PC で復元したときは
-> ポートが違う可能性があるので、`pixi run set-port` をやり直してください。**id さえ同じなら
-> 校正は維持されます。**
+**Enter を押してください。** 意図して取り直す場合以外、`c` は押さないこと。
 
-## 3. 復元する
+このプロンプトが出るのは**ファイルが存在する場合だけ**です。ファイルが無いと、いきなり
+実際の校正手順（可動域の真ん中 → 端から端まで）が始まります。
+
+---
+
+# 校正を取り直すとき
+
+## 上書きの挙動
+
+同じ id で `calibrate` を実行し、プロンプトで `c` を選ぶと:
+
+- `<id>.json` が新しい値で置き換わります。**元の値は消えます**（バックアップが無ければ復元不可）
+- **サーボのレジスタも同時に書き換わります**
+- その校正で録った**学習データは無効**になります
+- その校正で学習した**ポリシーも無効**になります
+
+## 元を残したまま取り直す（A/B）
+
+**違う id で校正すれば、古いファイルはそのまま残ります。**
 
 ```bash
-cp -r ~/so101_backup/calibration ~/.cache/huggingface/lerobot/
-cp ~/so101_backup/.so101_arms.json .
-pixi run arms            # id とポートを確認
+pixi run set-port follower --id food_follower_v2
+pixi run calibrate follower        # food_follower_v2.json が新規作成される
 ```
 
-ポートが変わっている場合（USB を挿し直した、別の PC）は、**同じ id で**登録し直します。
+ただし**サーボ側は新しい値に書き換わります**（これは避けられません）。
+
+元に戻したくなったら、古い id で登録し直して接続します。ファイルが残っているので B-4 の
+プロンプトが出ます。**Enter を押せば古い値がサーボに書き戻されて完了**です。
 
 ```bash
 pixi run set-port follower --id food_follower
+pixi run check follower            # プロンプトが出たら Enter
 ```
 
-## 4. 作業再開時に指紋を照合する
+> `check` が表示する `homing_off` は**サーボの現在値**です。id を切り替えただけでは変わりません。
+> **書き戻しが済むまで**は新しい値のままなので、指紋照合の順序に注意してください。
 
-`pixi run check follower` が各モーターの `homing_offset` を表示します。**これが校正の指紋です。**
-
-```
-motor          id  raw_pos  homing_off  true_pos  calib_off
-shoulder_pan    1     2041        -312      1729       -318
-shoulder_lift   2     1987         145      2132         85
-...
-```
-
-初日に保存した `check_follower.txt` と `homing_off` の列を見比べてください。30 秒で終わります。
-
-```bash
-pixi run check follower > /tmp/now.txt
-diff <(awk '{print $1, $4}' ~/so101_backup/check_follower.txt) <(awk '{print $1, $4}' /tmp/now.txt)
-```
-
-`raw_pos` と `true_pos` はアームの今の姿勢で変わるので無視してかまいません。
-**`homing_off` が変わっていたら、誰かが再校正したか、物理的に何かが変わっています。**
-
-## 5. 再校正すべきか迷ったら
+## 再校正すべきか迷ったら
 
 | 状況 | 再校正 | 学習データ |
 |---|---|---|
 | 日をまたいだだけ。アームは触っていない | **不要** | そのまま使える |
 | `check` の `homing_off` が初日と同じ | **不要** | そのまま使える |
-| 別 PC に移った（バックアップあり） | 不要（復元する） | そのまま使える |
+| 別 PC に移った（バックアップあり） | 不要（B-3 で復元） | そのまま使える |
+| 再クローンしたが同じ id で登録した | 不要（B-2） | そのまま使える |
 | `homing_off` が変わっている | **必要** | **録り直し** |
 | ホーンやモーターを触った | **必要** | **録り直し** |
 
-**再校正したら学習データも無効になります。** 上の「同じ物理姿勢が違う角度として読まれる」状態に
-なるためです。すでに学習済みのポリシーも、その校正では正しく動きません。
+---
 
 ## 補足: MolmoAct2 の場合は事情が違う
 
