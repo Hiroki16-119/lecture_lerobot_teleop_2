@@ -195,6 +195,11 @@ pixi run teleop            # リーダーでフォロワーを操作 — port/id
 `check` は各モータの生位置・homing offset・応答有無を表示します。キャリブレーション前に、
 応答しないモータや範囲外の関節を見つけるのに使ってください。
 
+**校正は一度取れば日をまたいでも残ります**（`~/.cache/huggingface/lerobot/calibration/` に保存され、
+接続時に自動で読み込まれます）。再クローン・別 PC・共用 PC で失わないための保存と復元、作業再開時の
+確認手順は [docs/calibration_backup_ja.md](docs/calibration_backup_ja.md) にまとめてあります。
+**データ収集から実機実行までの間に再校正すると、学習データが無効になります。**
+
 `calibrate` は 2 段階です。(1) 全関節を**可動域の真ん中**に置いて Enter、(2) 全関節を端から端まで動かして Enter。
 「真ん中」の姿勢の見本は、公式の校正動画で確認できます: [SO-101 ドキュメントの Calibration video](https://huggingface.co/docs/lerobot/main/en/so101#calibration-video)
 （[動画ファイルを直接開く](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/lerobot/calibrate_so101_2.mp4)）。実行時にもターミナルに姿勢の図と同じ URL が表示されます。

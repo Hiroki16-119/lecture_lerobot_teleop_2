@@ -68,6 +68,8 @@ pixi run calibrate leader
 MolmoAct2 と違い、SmolVLA は**自分で集めたデータで学習します**。学習時と実行時で同じ校正が
 使われるので、MolmoAct2 ほど校正の絶対精度には神経質にならなくて構いません。
 ただし**データ収集後に校正をやり直すと学習結果がずれる**ので、一連の作業中は校正を変えないでください。
+日をまたぐ作業で校正を失わないための保存・復元手順は
+[calibration_backup_ja.md](./calibration_backup_ja.md) にまとめてあります。
 
 ## 2. SmolVLA 用の環境を入れる
 

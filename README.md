@@ -202,6 +202,12 @@ pixi run teleop            # drives follower from leader — no ports/ids needed
 `check` prints each motor's raw position, homing offset and reachability — use it
 to spot a non-responding motor or a joint that is out of range before calibrating.
 
+**A calibration survives across days** — it is saved under
+`~/.cache/huggingface/lerobot/calibration/` and loaded automatically on connect. How to back it
+up and restore it across re-clones, machines and shared PCs, and how to check it when you resume,
+is in [docs/calibration_backup.md](docs/calibration_backup.md).
+**Recalibrating between recording and deployment invalidates your training data.**
+
 `calibrate` has two steps: (1) put every joint at the **middle of its range** and press Enter, (2) sweep every joint
 end to end and press Enter. For what the middle pose looks like, watch the official [calibration video in the SO-101 docs](https://huggingface.co/docs/lerobot/main/en/so101#calibration-video)
 ([direct link to the video file](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/lerobot/calibrate_so101_2.mp4)). The command also prints a diagram of the pose and the same URL.

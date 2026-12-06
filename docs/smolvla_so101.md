@@ -68,6 +68,8 @@ pixi run calibrate leader
 Unlike MolmoAct2, SmolVLA learns from data *you* record, so the same calibration is in force at
 training and at deployment and its absolute accuracy matters less. But **re-calibrating after
 recording shifts what the policy learned** — leave the calibration alone for the whole exercise.
+To carry a calibration across days without redoing it, see
+[calibration_backup.md](./calibration_backup.md).
 
 ## 2. Install the SmolVLA environment
 
