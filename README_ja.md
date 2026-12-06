@@ -344,6 +344,9 @@ pixi run eval \
 - 推論デバイスは自動で選びます（`cuda` > `mps` > `cpu`）。明示するなら `--device cuda`。
 - 学習済み VLA の **MolmoAct2** をそのまま SO-101 で動かす手順は
   [docs/molmoact2_so101_ja.md](./docs/molmoact2_so101_ja.md) を参照（別環境 `pixi run -e molmoact2 ...`、NVIDIA GPU 必須）。
+- **双腕**（リーダー2本・フォロワー2本・カメラ3台）でテレオペ → データ収集 → SmolVLA 学習 → 実行まで
+  通す手順は [docs/bimanual_smolvla_ja.md](docs/bimanual_smolvla_ja.md) を参照。
+  短縮タスクは単腕用なので、双腕では lerobot の公式コマンドを直接叩きます。
 - VLA の **SmolVLA** を自分で録ったデータで学習して動かす手順は
   [docs/smolvla_so101_ja.md](./docs/smolvla_so101_ja.md) を参照（別環境 `pixi run -e smolvla ...`）。
   0.9GB と小さく 16GB の GPU で全パラメータ学習できますが、**ゼロショットでは動きません**。

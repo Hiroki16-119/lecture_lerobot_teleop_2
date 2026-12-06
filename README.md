@@ -362,6 +362,10 @@ pixi run eval \
 - The inference device is auto-detected (`cuda` > `mps` > `cpu`); force it with `--device cuda`.
 - To run the pretrained **MolmoAct2** VLA zero-shot on an SO-101, see
   [docs/molmoact2_so101.md](./docs/molmoact2_so101.md) (separate env `pixi run -e molmoact2 ...`, NVIDIA GPU required).
+- For a **bimanual** rig (two leaders, two followers, three cameras) — teleoperation, data
+  collection, SmolVLA fine-tuning and deployment — see
+  [docs/bimanual_smolvla.md](docs/bimanual_smolvla.md). The short tasks are single-arm, so that
+  guide calls lerobot's official commands directly.
 - To fine-tune the **SmolVLA** VLA on your own recordings and run it, see
   [docs/smolvla_so101.md](./docs/smolvla_so101.md) (separate env `pixi run -e smolvla ...`).
   At 0.9 GB it fully fine-tunes on a 16 GB GPU, but it has no zero-shot ability: train it on your
