@@ -576,6 +576,17 @@ def record(
     ]
     if resume:
         cmd.append("--resume=true")
+        # LeRobotDataset.resume() refuses a None root: it opens a writer, and writing into the
+        # revision-safe Hub snapshot cache would corrupt it. We are appending to the local
+        # dataset, so point at it unless the user named a root themselves.
+        if not any(a.startswith("--dataset.root") for a in ctx.args):
+            root = _dataset_root(repo)
+            if not root.exists():
+                raise typer.BadParameter(
+                    f"--resume needs an existing dataset, but there is nothing at {root}. "
+                    f"Record it first without --resume, or check --repo-id."
+                )
+            cmd.append(f"--dataset.root={root}")
     if episode_time is not None:
         cmd.append(f"--dataset.episode_time_s={episode_time}")
     if reset_time is not None:
