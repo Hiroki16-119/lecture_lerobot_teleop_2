@@ -3,8 +3,8 @@
 🇯🇵 日本語版: [bimanual_smolvla_ja.md](./bimanual_smolvla_ja.md)
 
 Two leaders, two followers and three cameras (one overhead, one per wrist), from
-**port discovery → calibration → teleoperation → data collection → fine-tuning SmolVLA →
-running it on the arms**.
+**port discovery → motor IDs → calibration → teleoperation → data collection → fine-tuning
+SmolVLA → running it on the arms**.
 
 > **Verification status (2026-12-06)**: built from the lerobot v0.7.0 sources and its own
 > command examples. **Not verified on hardware.** Have a staff member present for the first run.
@@ -61,9 +61,64 @@ Write the results down; every command below needs them.
 | leader left | `/dev/ttyACM2` |
 | leader right | `/dev/ttyACM3` |
 
-> If motor IDs are unset or a motor was replaced, do [motor ID setup](./motor_setup.md) first.
+## 3. Assign the motor IDs
 
-## 3. Calibrate
+**A freshly assembled arm always needs this.** Servos ship with **ID=1 on all of them**, so
+without this step nothing answers to IDs 2-6 and the next step dies with
+`Failed to enable torque ... on 'wrist_flex' (motor ID 4)` or similar.
+
+Run it once per arm. **Leaders use `--teleop.*`, not `--robot.*`.**
+
+```bash
+# follower left
+pixi run lerobot-setup-motors --robot.type=so101_follower --robot.port=/dev/ttyACM0
+# follower right
+pixi run lerobot-setup-motors --robot.type=so101_follower --robot.port=/dev/ttyACM1
+# leader left
+pixi run lerobot-setup-motors --teleop.type=so101_leader --teleop.port=/dev/ttyACM2
+# leader right
+pixi run lerobot-setup-motors --teleop.type=so101_leader --teleop.port=/dev/ttyACM3
+```
+
+### One motor on the bus at a time
+
+```
+Connect the controller board to the 'gripper' motor only and press enter.
+'gripper' motor id set to 6
+Connect the controller board to the 'wrist_roll' motor only and press enter.
+'wrist_roll' motor id set to 5
+...
+```
+
+- Only **that one motor** may be on the bus when you press Enter. Disconnect the rest.
+- The order runs **from the gripper down to the base** (`reversed` internally).
+- Re-chain the arm once all six are done.
+
+Leaving them chained writes the same id to everything, so do take them one at a time.
+
+### Check
+
+The per-motor diagnostic lists every motor without aborting (the one place this guide uses a
+short task).
+
+```bash
+pixi run set-port follower --id bimanual_follower_left    # register it temporarily
+pixi run check follower
+```
+
+```
+motor          id  raw_pos  homing_off  true_pos  calib_off
+shoulder_pan    1     2041        -312      1729       -318
+shoulder_lift   2     1987         145      2132         85
+...
+```
+
+Numbers on all six means it worked. A remaining `NO RESPONSE` is an unassigned id or a cable.
+
+> Skip this section for an arm whose ids are already set. To redo a single replaced motor, see
+> [motor ID setup](./motor_setup.md).
+
+## 4. Calibrate
 
 **The bimanual type calibrates both arms in one go**, left first and then right.
 
@@ -104,7 +159,7 @@ different calibration.
 **Do not recalibrate between recording, training and deployment** — the joint zero shifts and the
 dataset stops matching. See [calibration_backup.md](./calibration_backup.md) for backup/restore.
 
-## 4. Identify the cameras
+## 5. Identify the cameras
 
 ```bash
 pixi run lerobot-find-cameras opencv
@@ -144,7 +199,7 @@ The three-camera block below is referred to as `CAMERAS`; copy it into each comm
 
 > On `failed to set fps`, add `fourcc: MJPG` or drop the resolution to 320x240.
 
-## 5. Teleoperate
+## 6. Teleoperate
 
 ```bash
 pixi run lerobot-teleoperate \
@@ -177,7 +232,7 @@ top-level field for it.
   --robot.right_arm_config.max_relative_target=5 \
 ```
 
-## 6. Collect the dataset
+## 7. Collect the dataset
 
 The teleoperation command plus `lerobot-record` and the dataset flags.
 
@@ -225,7 +280,7 @@ action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTIO
 ```
 
 With a cap, the observations show the clipped motion while the actions are the unclipped command
-— an internally inconsistent dataset. The guard belongs in section 8, not here.
+— an internally inconsistent dataset. The guard belongs in section 9, not here.
 
 ### Keys during recording (terminal focused)
 
@@ -261,7 +316,7 @@ pixi run lerobot-dataset-viz --repo-id $HF_USER/bimanual-pickplace --episode-ind
 **`--dataset.root` is required** — without it you get
 `resume() requires an explicit 'root' directory`.
 
-## 7. Fine-tune SmolVLA
+## 8. Fine-tune SmolVLA
 
 **Twelve joints work as they are.** SmolVLA pads state and action to 32 internally and slices the
 output back to the dataset's action dimension, so the joint count does not matter.
@@ -289,7 +344,7 @@ Training takes hours and **needs no robot**, so another GPU machine is fine. Che
 
 For a baseline, ACT trains on the same data (`--policy.type=act`, no `--policy.path`).
 
-## 8. Run the trained policy
+## 9. Run the trained policy
 
 ```bash
 pixi run -e smolvla lerobot-rollout \
@@ -329,14 +384,14 @@ pixi run -e smolvla lerobot-rollout \
 
 **If a shoulder or elbow moves the wrong way, stop.** Suspect the camera names or the calibration.
 
-## 9. Safety
+## 10. Safety
 
 - First run with nothing on the table, and **one person watching each arm**.
 - `Ctrl+C` stops it. The motors release on exit and the arm can go limp — be ready to support it.
 - Start every run from the same resting pose.
 - Remove `max_relative_target` only after the motion looks reasonable.
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | What to check |
 |---|---|
@@ -350,6 +405,7 @@ pixi run -e smolvla lerobot-rollout \
 | Very slow or frozen | force `--device=cuda`; drop `--display_data` |
 | Motion unrelated to the task | `--task` differs from training; not enough data or steps |
 | Reproduces one trajectory only | the object never moved during recording — record again |
+| `Failed to enable torque ... (motor ID N)` | that id is unassigned (do section 3), then the daisy-chain cable, then the 12 V supply |
 | One arm misbehaves | check that arm's calibration, and that `--robot.id` matches the one used to calibrate |
 
 ## Related

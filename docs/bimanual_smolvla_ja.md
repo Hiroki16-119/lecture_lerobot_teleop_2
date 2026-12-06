@@ -3,7 +3,7 @@
 🇬🇧 English version: [bimanual_smolvla.md](./bimanual_smolvla.md)
 
 リーダー2本・フォロワー2本・カメラ3台（俯瞰 + 各腕の手首）で、
-**ポート登録 → 校正 → テレオペ → データ収集 → SmolVLA の学習 → 実機実行**まで通す手順です。
+**ポート特定 → モーターID → 校正 → テレオペ → データ収集 → SmolVLA の学習 → 実機実行**まで通す手順です。
 
 > **検証状況（2026-12-06）**: lerobot v0.7.0 のソースと公式のコマンド例に基づいて構成しました。
 > **実機では未検証**です。最初の1回は運営に立ち会ってもらってください。
@@ -59,9 +59,63 @@ pixi run lerobot-find-port
 | leader 左 | `/dev/ttyACM2` |
 | leader 右 | `/dev/ttyACM3` |
 
-> モーター ID が未設定・交換した場合は、先に[モーター ID の設定手順](./motor_setup_ja.md)を済ませてください。
+## 3. モーターIDを割り当てる
 
-## 3. 校正する
+**組み立て直後は必ずこの段階が要ります。** 出荷時のサーボは**全部 ID=1** なので、IDを振らないと
+ID 2〜6 を呼んでも誰も応答せず、次の校正が
+`Failed to enable torque ... on 'wrist_flex' (motor ID 4)` のような形で止まります。
+
+4本それぞれに対して実行します。**リーダーは `--robot.*` ではなく `--teleop.*`** です。
+
+```bash
+# follower 左
+pixi run lerobot-setup-motors --robot.type=so101_follower --robot.port=/dev/ttyACM0
+# follower 右
+pixi run lerobot-setup-motors --robot.type=so101_follower --robot.port=/dev/ttyACM1
+# leader 左
+pixi run lerobot-setup-motors --teleop.type=so101_leader --teleop.port=/dev/ttyACM2
+# leader 右
+pixi run lerobot-setup-motors --teleop.type=so101_leader --teleop.port=/dev/ttyACM3
+```
+
+### 1個ずつバスに繋ぎ替えます
+
+```
+Connect the controller board to the 'gripper' motor only and press enter.
+'gripper' motor id set to 6
+Connect the controller board to the 'wrist_roll' motor only and press enter.
+'wrist_roll' motor id set to 5
+...
+```
+
+- **そのモーター1個だけ**を制御基板に繋いだ状態で Enter を押します。他は外してください
+- 順番は**グリッパー側から根元へ**（内部で `reversed` されています）
+- 6個終わったら、配線を元の数珠つなぎに戻します
+
+繋いだまま進めると全部同じIDになるので、ここは面倒でも1個ずつやってください。
+
+### 確認
+
+全モーターの応答を一覧できる診断があります（この診断だけは短縮タスクを使います）。
+
+```bash
+pixi run set-port follower --id bimanual_follower_left    # 一時的に登録
+pixi run check follower
+```
+
+```
+motor          id  raw_pos  homing_off  true_pos  calib_off
+shoulder_pan    1     2041        -312      1729       -318
+shoulder_lift   2     1987         145      2132         85
+...
+```
+
+6個とも数値が出れば成功です。`NO RESPONSE` が残っていたら、そのIDが振れていないか配線です。
+
+> すでにIDが振られたアームなら、この節は飛ばして構いません。交換した1個だけ振り直す場合は
+> [モーター ID の設定手順](./motor_setup_ja.md)を参照してください。
+
+## 4. 校正する
 
 **双腕型で一度に両腕を校正できます。** 左腕 → 右腕の順にプロンプトが出ます。
 
@@ -100,7 +154,7 @@ pixi run lerobot-calibrate \
 **データ収集 → 学習 → 実機実行の間に再校正してはいけません。** 関節角の基準がずれて、学習データが無効になります。
 保存と復元は [calibration_backup_ja.md](./calibration_backup_ja.md) を参照してください。
 
-## 4. カメラを確認する
+## 5. カメラを確認する
 
 ```bash
 pixi run lerobot-find-cameras opencv
@@ -139,7 +193,7 @@ SmolVLA と名前を合わせるため、3台ともトップレベルに置き�
 
 > `failed to set fps` が出たら `fourcc: MJPG` を足すか、解像度を 320x240 に下げてください。
 
-## 5. テレオペで動かす
+## 6. テレオペで動かす
 
 ```bash
 pixi run lerobot-teleoperate \
@@ -171,7 +225,7 @@ Rerun の描画が追いつかず制御ループごと止まっています。**
   --robot.right_arm_config.max_relative_target=5 \
 ```
 
-## 6. 学習データを集める
+## 7. 学習データを集める
 
 テレオペのコマンドに、`lerobot-record` とデータセット指定を足すだけです。
 
@@ -219,7 +273,7 @@ action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTIO
 ```
 
 キャップを付けると、**観測（実際の動き）と教師信号（キャップ前の指令）が食い違った**データセットになります。
-安全装置が要るのは §8 の自律実行のときだけです。
+安全装置が要るのは §9 の自律実行のときだけです。
 
 ### 録画中の操作（ターミナルをフォーカス）
 
@@ -253,7 +307,7 @@ pixi run lerobot-dataset-viz --repo-id $HF_USER/bimanual-pickplace --episode-ind
 
 **`--dataset.root` は必須です。** 無いと `resume() requires an explicit 'root' directory` で止まります。
 
-## 7. SmolVLA を学習する
+## 8. SmolVLA を学習する
 
 **双腕（12関節）でそのまま学習できます。** SmolVLA は内部で状態と行動を 32 次元にパディングし、
 出力はデータセット由来の次元（12）に切り戻すので、関節数に依存しません。
@@ -281,7 +335,7 @@ pixi run -e smolvla lerobot-train \
 
 比較対象として ACT も同じデータで学習できます（`--policy.type=act`、`--policy.path` は付けない）。
 
-## 8. 学習したポリシーで動かす
+## 9. 学習したポリシーで動かす
 
 ```bash
 pixi run -e smolvla lerobot-rollout \
@@ -321,14 +375,14 @@ pixi run -e smolvla lerobot-rollout \
 
 **肩や肘が逆方向に動いたら即停止。** カメラ名か校正のずれが疑われます。
 
-## 9. 安全のために
+## 10. 安全のために
 
 - 最初の実行は物を置かず、**1本のアームにつき1人**が見る役につく
 - `Ctrl+C` で止まります。終了時にトルクが切れて**アームが脱力して落ちる**ので、支える準備を
 - 毎回同じ初期姿勢から始める
 - `max_relative_target` を外すのは、動きが妥当だと確かめてから
 
-## 10. うまく動かないとき
+## 11. うまく動かないとき
 
 | 症状 | 見るところ |
 |---|---|
@@ -342,6 +396,7 @@ pixi run -e smolvla lerobot-rollout \
 | 動きがとても遅い・固まる | `--device=cuda` を明示。`--display_data` を外す |
 | 的外れな動き | `--task` が学習時と一致しているか。データ本数・ステップ数が足りているか |
 | 1本の軌道しか再現しない | 収集時に対象物の位置を変えていない。録り直しです |
+| `Failed to enable torque ... (motor ID N)` | そのIDが未設定（§3 をやる）、デイジーチェーンのケーブル、12V電源の順に疑う |
 | 片腕だけおかしい | その腕の校正を確認。`--robot.id` が校正時と同じか |
 
 ## 関連
